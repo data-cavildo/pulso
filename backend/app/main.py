@@ -1,4 +1,3 @@
-cat << 'EOF' > backend/app/main.py
 import hashlib
 import hmac
 import secrets
@@ -111,4 +110,3 @@ async def recibir_webhook_pey(
         raise HTTPException(status_code=404, detail="Orden no encontrada")
 
     return {"status": "ignorado", "motivo": "ya_liquidado"}
-EOF
