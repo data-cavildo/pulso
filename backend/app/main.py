@@ -1,5 +1,7 @@
+cat << 'EOF' > backend/app/main.py
 import hashlib
 import hmac
+import secrets
 from datetime import datetime, timezone
 
 from fastapi import FastAPI, Header, HTTPException, Request
@@ -26,7 +28,6 @@ app.add_middleware(
 
 
 class NuevaOrdenPulso(BaseModel):
-    clave_rastreo: str = Field(min_length=4, max_length=100)
     monto: float = Field(gt=0)
     nombre_espectador: str = Field(default="Anónimo", max_length=60)
     mensaje: str = Field(min_length=1, max_length=180)
@@ -44,12 +45,14 @@ def crear_orden_pulso(orden: NuevaOrdenPulso):
     if not datos["nombre_espectador"].strip():
         datos["nombre_espectador"] = "Anónimo"
 
+    datos["clave_rastreo"] = f"pulso_{secrets.token_urlsafe(16)}"
+
     try:
         respuesta = supabase.table("pagos").insert(datos).execute()
     except Exception as exc:
         raise HTTPException(
             status_code=400,
-            detail=f"No se pudo registrar el pulso (verifica que clave_rastreo sea única): {exc}",
+            detail=f"No se pudo registrar el pulso: {exc}",
         ) from exc
 
     return {"status": "pendiente", "pulso": respuesta.data[0]}
@@ -78,9 +81,28 @@ async def recibir_webhook_pey(
     if not clave_rastreo:
         raise HTTPException(status_code=400, detail="Falta clave_rastreo")
 
+    if estatus_pago != "LIQUIDADO":
+        return {"status": "ignorado", "motivo": "estado_no_liquidado"}
+
+    actualizado = (
+        supabase.table("pagos")
+        .update(
+            {
+                "estado": "liquidado",
+                "liquidado_at": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+        .eq("clave_rastreo", clave_rastreo)
+        .neq("estado", "liquidado")
+        .execute()
+    )
+
+    if actualizado.data:
+        return {"status": "ok"}
+
     existente = (
         supabase.table("pagos")
-        .select("id, estado")
+        .select("estado")
         .eq("clave_rastreo", clave_rastreo)
         .execute()
     )
@@ -88,15 +110,5 @@ async def recibir_webhook_pey(
     if not existente.data:
         raise HTTPException(status_code=404, detail="Orden no encontrada")
 
-    if existente.data[0]["estado"] == "liquidado":
-        return {"status": "ignorado", "motivo": "ya_liquidado"}
-
-    if estatus_pago == "LIQUIDADO":
-        supabase.table("pagos").update(
-            {
-                "estado": "liquidado",
-                "liquidado_at": datetime.now(timezone.utc).isoformat(),
-            }
-        ).eq("clave_rastreo", clave_rastreo).execute()
-
-    return {"status": "ok"}
+    return {"status": "ignorado", "motivo": "ya_liquidado"}
+EOF
