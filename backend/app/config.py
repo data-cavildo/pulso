@@ -1,4 +1,3 @@
-cat << 'EOF' > backend/app/config.py
 import os
 from dotenv import load_dotenv
 
@@ -13,4 +12,3 @@ class Settings:
 
 
 settings = Settings()
-EOF
